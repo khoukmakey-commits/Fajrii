@@ -1,0 +1,62 @@
+name: Update Mawaqit Fajr
+
+on:
+  schedule:
+    - cron: "15 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Fetch Mawaqit
+        run: |
+          python3 - << 'EOF'
+          import json, re, urllib.request
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+
+          URL = "https://mawaqit.net/ar/m/mosquee-elhouda-hay-zitoun-meknes"
+          TZ = ZoneInfo("Africa/Casablanca")
+
+          def shift(hhmm, mins):
+              return (datetime.strptime(hhmm, "%H:%M") + timedelta(minutes=mins)).strftime("%H:%M")
+
+          req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
+          html = urllib.request.urlopen(req, timeout=20).read().decode("utf-8")
+
+          m = re.search(r"confData\s*=\s*\{", html)
+          if not m:
+              raise RuntimeError("confData not found")
+          data, _ = json.JSONDecoder().raw_decode(html, m.end() - 1)
+
+          now = datetime.now(TZ)
+          day_times = data.get("calendar", [{}]*12)[now.month - 1].get(str(now.day))
+          fajr = day_times[0] if day_times else data["times"][0]
+
+          out = {
+              "mosque": data.get("name", "مسجد الهدى - حي الزيتون - مكناس"),
+              "date": now.strftime("%Y-%m-%d"),
+              "fajr": fajr,
+              "fajr_minus_10": shift(fajr, -10),
+              "fajr_plus_5": shift(fajr, 5)
+          }
+
+          with open("fajr.json", "w", encoding="utf-8") as f:
+              json.dump(out, f, ensure_ascii=False, indent=2)
+          print("OK:", out)
+          EOF
+      - name: Save fajr.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add fajr.json
+          git diff --staged --quiet || git commit -m "Update Fajr"
+          git push
